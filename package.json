@@ -1,0 +1,12 @@
+{
+  "name": "ting-spinor-summoner",
+  "version": "0.1.0",
+  "description": "Summon Spinor agents from Ting into one workspace",
+  "repository": "github:sanity-labs/ting-spinor-summoner",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "bin": { "ting-spinor-summoner": "main.mjs" },
+  "files": ["*.mjs"],
+  "scripts": { "test": "python3 smoke.py" }
+}
