@@ -38,7 +38,10 @@ export function client({ url, token, identity, keys }) {
     headers['content-type'] = 'application/json'
     const res = await fetch(endpoint, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(20_000) })
     const value = await res.json()
-    if (!res.ok) throw new Error(method + ' ' + path + ' HTTP ' + res.status + ' ' + (value.message ?? value.error))
+    if (!res.ok) {
+      const error = new Error(method + ' ' + path + ' HTTP ' + res.status + ' ' + (value.message ?? value.error))
+      throw Object.assign(error, { status: res.status, code: value.error })
+    }
     return value
   }
 }
