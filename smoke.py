@@ -111,9 +111,14 @@ args = ["mcp"]
         fault.write_text("""
 import { writeFileSync } from 'node:fs'
 const send = globalThis.fetch
-let attempts = 0
+let attempts = 0, lostDismissal = false
 globalThis.fetch = async (url, init) => {
   const response = await send(url, init)
+  if (!lostDismissal && url.pathname.endsWith('/dismissed') && init.method === 'PUT' && response.ok) {
+    lostDismissal = true
+    await response.text()
+    throw new Error('Simulated lost dismissal response')
+  }
   if (url.pathname.endsWith('/messages') && JSON.parse(init.body).result?.summoned) {
     if (++attempts === 1) {
       await response.text()
@@ -156,9 +161,9 @@ globalThis.fetch = async (url, init) => {
         actor = cli("status", identity="spinor:" + sid)
         assert actor["name"] == "Orca" and [t["id"] for t in actor["joined"]] == [tid], actor
 
-        def history():
+        def history(session=sid):
             return str(
-                rpc("session.call", session=sid, method="history.page", params={"view": "chat"})
+                rpc("session.call", session=session, method="history.page", params={"view": "chat"})
             )
 
         wait(lambda: "Ting connected" in history())
@@ -169,10 +174,52 @@ globalThis.fetch = async (url, init) => {
         wait(lambda: len(replies()["events"]) >= 3)
         sessions = rpc("session.list")["sessions"]
         assert len(sessions) == 2
+
+        def lifecycle(op, target):
+            ref = caller("commands", "spinor", op, "--iam", target, "--in", tid)["reference"]
+            return wait(
+                lambda: next(
+                    (e["result"] for e in replies()["events"] if e.get("reply_to") == ref), None
+                )
+            )
+
+        def status():
+            return cli("status", identity="spinor:" + sid)
+
+        def state():
+            return next(
+                row["state"] for row in rpc("session.list")["sessions"] if row["session_id"] == sid
+            )
+
+        assert lifecycle("dismiss", iam) == {"error": "not_managed"}
+        other = rpc("session.create", alias="unmanaged")["session_id"]
+        wait(lambda: "Ting connected" in history(other))
+        unmanaged = cli("status", identity="spinor:" + other)["actor_id"]
+        assert lifecycle("dismiss", unmanaged) == {"error": "not_managed"}
+        assert cli("status", identity="spinor:" + other)["connected"]
+
+        target = actor["actor_id"]
+        for _ in range(2):
+            assert lifecycle("dismiss", target) == {"iam": target, "dismissed": True}
+            assert state() == "dismissed"
+            assert status()["dismissed"] and not status()["connected"]
+        for _ in range(2):
+            assert lifecycle("recall", target) == {"iam": target, "dismissed": False}
+            assert state() == "running"
+            wait(lambda: status()["connected"])
+            assert not status()["dismissed"] and status()["actor_id"] == target
+        # The reply to a self-dismissal cannot be delivered. Recall must still run.
+        cli("commands", "spinor", "dismiss", "--iam", target, "--in", tid, identity="spinor:" + sid)
+        wait(lambda: status()["dismissed"])
+        assert lifecycle("recall", target) == {"iam": target, "dismissed": False}
+        wait(lambda: status()["connected"])
+        assert history().count("Inspect /projects.") == 1
         assert service.poll() is None
-        for session in sessions:
+        for session in rpc("session.list")["sessions"]:
             rpc("session.stop", session=session["session_id"])
-        print("Passed summon, default options, prompt delivery and replay")
+        print(
+            "Passed summon, default options, prompt delivery, replay, ownership, dismiss and recall"
+        )
 
 
 if __name__ == "__main__":

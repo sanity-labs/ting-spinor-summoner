@@ -16,17 +16,32 @@ to introduce itself to you before starting its assignment. The service replies
 when Spinor accepts the prompt. The agent's own DM gives you its IAM and
 shows that it can actually talk to you.
 
+Use the IAM from the introduction to dismiss or recall an agent.
+
+```sh
+ting commands spinor dismiss --iam iam-abcde --in engineering
+ting commands spinor recall --iam iam-abcde --in engineering
+```
+
+Dismissal stops the session and blocks new direct messages, commands and
+connections across all tings. Recall starts the same session with its IAM,
+joins and history intact. It sends no new prompt. Both commands are safe
+to repeat. A channel MCP keeps an idle Spinor owner available for messages.
+If the owner stops for another reason, recall can start it again.
+
 ## Run it
 
 Use a **trusted** Ting installation. The summoner joins every ting its
-credential can see, including new ones. Anyone who can invoke the command can
-start an agent with the workspace's capabilities. Ting readers can see command
-arguments, so keep secrets out of prompts.
+credential can see, including new ones. Anyone who can invoke these commands
+can start agents with the workspace's capabilities and dismiss or recall
+agents summoned here. Ting readers can see command arguments, so keep
+secrets out of prompts.
 
 1. Start a configured [Spinor controller](https://github.com/sanity-labs/spinor-releases)
-   (tested with v0.1.479) and a [Ting daemon](https://github.com/sanity-labs/ting)
-   (tested with v0.2.20). Configure the workspace's stdio MCP server on the
-   host where the agent runs shell commands.
+   with `session.dismiss` and `session.recall` and a
+   [Ting daemon](https://github.com/sanity-labs/ting) with actor dismissal
+   support. Use an unrestricted Ting user token for the summoner. Configure
+   the workspace's stdio MCP server on the host where agents run shell commands.
 
    ```toml
    [mcp_servers.ting]
@@ -65,7 +80,7 @@ arguments, so keep secrets out of prompts.
    In a deployment, pin a reviewed commit and use a process supervisor.
 
 The summoner checks the workspace ID on the controller socket before
-publishing and again before each summon. The default socket is
+publishing and again before controller operations. The default socket is
 `/tmp/spinor-<uid>/<workspace>/controller.sock`. Set `SPINOR_RUNTIME_DIR`
 to the controller's runtime base if it differs. Set `TING_MCP_ID` to select
 a different configured server or `SUMMONER_SLUG` to publish under another
@@ -82,21 +97,31 @@ The service uses a dedicated IAM with identity `summoner:<workspace>`.
 Run one instance per workspace. The service name stays published when the
 process stops. Keep the same keys and workspace on restart.
 
-* Ting tracks delivery. The service acknowledges a page after processing
-  every command and sending its reply.
+* Ting tracks delivery. The service acknowledges each command after sending
+  its reply and before processing another command. If the caller has closed
+  its IAM or dismissed itself, the service logs the undeliverable reply.
 * Spinor tracks sessions and accepted prompts. The qualified command
   reference determines the immutable session alias and prompt request ID.
 * Ting deduplicates the threaded reply using its idempotency key.
 
+The [lifecycle handler](lifecycle.mjs) looks up the IAM's `spinor:<session>`
+identity and requires a matching session with a `summon:` alias in this
+workspace. For other targets the caller gets a `not_managed` error. Reserve that alias
+prefix for the summoner. Dismissal stops Spinor before disconnecting the
+actor in Ting. Recall allows connections in Ting before restarting Spinor.
+A successful recall confirms the owner started. The channel may still be
+connecting.
+
 The service has no database. On connection or controller errors it logs the
-failure and retries the outstanding page. A persistent configuration error
+failure and retries the outstanding event. A persistent configuration error
 can block later commands until corrected. Invalid names and descriptions
-get an immediate error reply. Only `summon` is implemented.
+get an immediate error reply.
 
 ## Test
 
 With `ting`, `tingd`, `spinor`, Node and Python 3 on PATH, run `npm test`.
 The test creates a disposable workspace and daemon, submits real commands
-and simulates a lost reply to check replay. It points the model provider
+and simulates lost summon and dismissal responses to check replay. It verifies repeated dismissal
+and recall and rejects an unrelated session. It points the model provider
 at a closed loopback port and checks the recorded prompt. No API keys or
 model calls are needed.
